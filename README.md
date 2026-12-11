@@ -73,6 +73,8 @@ Some providers insert narrow no-break spaces between ordinary words, which can p
 
 ## Configuration
 
+Click the current chat title to open the chat picker. Type to filter saved chats by title or message text. Use the sort icon to change the order, then use the arrow keys and Enter to choose a chat. Press Escape to close the picker.
+
 In Obsidian settings:
 
 - Register one OHS Streamable HTTP MCP endpoint per vault, including a stable ID, display name, exact Obsidian vault name, and enabled/default-selection state.

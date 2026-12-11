@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.11 — 2026-12-11
+
+### Added
+
+- Open a searchable chat picker beneath the current chat title. Search saved chat titles and messages, and use the sort icon to order matches by most recent activity, oldest activity, or title.
+
 ## 0.1.10 — 2026-11-04
 
 ### Added

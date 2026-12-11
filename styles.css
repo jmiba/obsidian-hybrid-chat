@@ -25,10 +25,47 @@
   align-items: center;
 }
 
-.ohc-session-select,
+.ohc-session-picker,
 .ohc-input {
   flex: 1;
   min-width: 0;
+}
+
+.ohc-controls .ohc-session-picker {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+
+.modal-container .ohc-anchored-picker {
+  --ohc-picker-width: min(max(320px, var(--ohc-picker-anchor-width)), calc(100vw - 16px));
+  --ohc-picker-y: clamp(8px, calc(var(--ohc-picker-top) + 4px), max(8px, calc(100vh - 180px)));
+  position: fixed;
+  inset: auto;
+  top: var(--ohc-picker-y);
+  left: clamp(8px, var(--ohc-picker-left), calc(100vw - var(--ohc-picker-width) - 8px));
+  margin: 0;
+  width: var(--ohc-picker-width);
+  max-width: none;
+  max-height: calc(100vh - var(--ohc-picker-y) - 8px);
+}
+
+.ohc-anchored-picker .prompt-results {
+  max-height: calc(100vh - var(--ohc-picker-y) - 60px);
+}
+
+.ohc-anchored-picker .prompt-input-container {
+  margin-inline-end: 40px;
+}
+
+.ohc-anchored-picker .ohc-picker-sort {
+  position: absolute;
+  inset-block-start: var(--size-4-2);
+  inset-inline-end: var(--size-4-2);
+  width: 32px;
+  height: 32px;
 }
 
 .ohc-scope-label {

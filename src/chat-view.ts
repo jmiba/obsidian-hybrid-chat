@@ -2,9 +2,11 @@ import {
   ButtonComponent,
   ItemView,
   MarkdownRenderer,
+  Menu,
   Modal,
   Notice,
   setIcon,
+  SuggestModal,
   TFile,
   type App,
   type WorkspaceLeaf,
@@ -29,12 +31,16 @@ import {
 
 export const VIEW_TYPE_HYBRID_CHAT = "obsidian-hybrid-chat-view";
 
+type ChatSortOrder = "recent" | "oldest" | "title";
+
 export class HybridChatView extends ItemView {
   private readonly plugin: HybridChatPlugin;
   private messagesEl!: HTMLElement;
   private inputEl!: HTMLTextAreaElement;
   private sendButton!: HTMLButtonElement;
-  private sessionSelect!: HTMLSelectElement;
+  private sessionPickerButton!: HTMLButtonElement;
+  private sessionPicker: ChatSessionPicker | null = null;
+  private sessionSortOrder: ChatSortOrder = "recent";
   private scopeEl!: HTMLElement;
   private selection: VaultSelection;
   private controller: AbortController | null = null;
@@ -61,6 +67,7 @@ export class HybridChatView extends ItemView {
   }
 
   onClose(): Promise<void> {
+    this.sessionPicker?.close();
     this.controller?.abort();
     return Promise.resolve();
   }
@@ -72,12 +79,12 @@ export class HybridChatView extends ItemView {
     const header = containerEl.createDiv({ cls: "ohc-header" });
     header.createDiv({ cls: "ohc-title", text: "Hybrid Chat" });
     const controls = header.createDiv({ cls: "ohc-controls" });
-    this.sessionSelect = controls.createEl("select", { cls: "ohc-session-select", attr: { "aria-label": "Chat session" } });
-    this.refreshSessionSelect();
-    this.sessionSelect.addEventListener("change", () => {
-      this.plugin.settings.activeSessionId = this.sessionSelect.value;
-      void this.plugin.saveSettings().then(() => this.renderMessages());
+    this.sessionPickerButton = controls.createEl("button", {
+      cls: "ohc-session-picker",
+      attr: { type: "button", "aria-haspopup": "dialog" },
     });
+    this.refreshSessionPickerButton();
+    this.sessionPickerButton.addEventListener("click", () => this.openSessionPicker());
     this.addIconButton(controls, "plus", "New chat", () => void this.newSession());
     this.addIconButton(controls, "clipboard-copy", "Copy chat as Markdown", () => void this.copySession());
     this.addIconButton(controls, "trash", "Delete chat", () => void this.deleteSession());
@@ -163,7 +170,7 @@ export class HybridChatView extends ItemView {
     const session = this.plugin.getActiveSession();
     if (session.name === "New chat") {
       session.name = question.length > 60 ? `${question.slice(0, 57)}…` : question;
-      this.refreshSessionSelect();
+      this.refreshSessionPickerButton();
     }
     const now = new Date().toISOString();
     const userMessage: ChatMessage = {
@@ -283,7 +290,7 @@ export class HybridChatView extends ItemView {
 
   private setBusy(busy: boolean): void {
     this.inputEl.disabled = busy;
-    this.sessionSelect.disabled = busy;
+    this.sessionPickerButton.disabled = busy;
     setIcon(this.sendButton, busy ? "square" : "send");
     this.sendButton.setAttr("aria-label", busy ? "Cancel response" : "Send");
     this.sendButton.setAttr("title", busy ? "Cancel response" : "Send");
@@ -434,7 +441,7 @@ export class HybridChatView extends ItemView {
     this.plugin.settings.sessions.push({ id, name: "New chat", createdAt: now, updatedAt: now, messages: [] });
     this.plugin.settings.activeSessionId = id;
     await this.plugin.saveSettings();
-    this.refreshSessionSelect();
+    this.refreshSessionPickerButton();
     await this.renderMessages();
   }
 
@@ -472,7 +479,7 @@ export class HybridChatView extends ItemView {
     this.plugin.settings.sessions = this.plugin.settings.sessions.filter((session) => session.id !== active);
     this.plugin.settings.activeSessionId = this.plugin.settings.sessions[0]?.id ?? "default";
     await this.plugin.saveSettings();
-    this.refreshSessionSelect();
+    this.refreshSessionPickerButton();
     await this.renderMessages();
   }
 
@@ -482,13 +489,31 @@ export class HybridChatView extends ItemView {
     new Notice("Chat copied as Markdown. No vault note was created.");
   }
 
-  private refreshSessionSelect(): void {
-    if (!this.sessionSelect) return;
-    this.sessionSelect.empty();
-    for (const session of [...this.plugin.settings.sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
-      const option = this.sessionSelect.createEl("option", { value: session.id, text: session.name });
-      option.selected = session.id === this.plugin.settings.activeSessionId;
-    }
+  private refreshSessionPickerButton(): void {
+    const name = this.plugin.getActiveSession().name;
+    this.sessionPickerButton.setText(name);
+    this.sessionPickerButton.setAttr("title", name);
+    this.sessionPickerButton.setAttr("aria-label", `Switch chat. Current chat: ${name}`);
+  }
+
+  private openSessionPicker(): void {
+    if (this.controller) return;
+    this.sessionPicker = new ChatSessionPicker(
+      this.app,
+      this.sessionPickerButton,
+      this.plugin.settings.sessions,
+      this.plugin.settings.activeSessionId,
+      this.sessionSortOrder,
+      (order) => { this.sessionSortOrder = order; },
+      (session) => {
+        if (this.controller || session.id === this.plugin.settings.activeSessionId) return;
+        this.plugin.settings.activeSessionId = session.id;
+        this.refreshSessionPickerButton();
+        void this.plugin.saveSettings().then(() => this.renderMessages());
+      },
+      () => { this.sessionPicker = null; },
+    );
+    this.sessionPicker.open();
   }
 
   private addIconButton(parent: HTMLElement, icon: string, label: string, handler: () => void): HTMLButtonElement {
@@ -496,6 +521,101 @@ export class HybridChatView extends ItemView {
     setIcon(button, icon);
     button.addEventListener("click", handler);
     return button;
+  }
+}
+
+class ChatSessionPicker extends SuggestModal<ChatSession> {
+  private readonly sessions: ChatSession[];
+  private sortMenu: Menu | null = null;
+
+  constructor(
+    app: App,
+    private readonly anchor: HTMLButtonElement,
+    sessions: ChatSession[],
+    private readonly activeSessionId: string,
+    private sortOrder: ChatSortOrder,
+    private readonly onSortChange: (order: ChatSortOrder) => void,
+    private readonly onChoose: (session: ChatSession) => void,
+    private readonly onDismiss: () => void,
+  ) {
+    super(app);
+    this.sessions = sessions;
+    this.limit = this.sessions.length;
+    this.emptyStateText = "No matching chats";
+    this.setPlaceholder("Filter chats by title or message…");
+    this.inputEl.setAttr("aria-label", "Filter chats");
+  }
+
+  onOpen(): void {
+    const anchor = this.anchor.getBoundingClientRect();
+    this.modalEl.addClass("ohc-anchored-picker");
+    this.modalEl.style.setProperty("--ohc-picker-left", `${anchor.left}px`);
+    this.modalEl.style.setProperty("--ohc-picker-top", `${anchor.bottom}px`);
+    this.modalEl.style.setProperty("--ohc-picker-anchor-width", `${anchor.width}px`);
+    const sortButton = this.modalEl.createEl("button", {
+      cls: "clickable-icon ohc-picker-sort",
+      attr: { type: "button", "aria-label": "Sort chats", "aria-haspopup": "menu", title: "Sort chats" },
+    });
+    setIcon(sortButton, "arrow-down-wide-narrow");
+    sortButton.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+    });
+    sortButton.addEventListener("click", () => this.openSortMenu(sortButton));
+    this.resultContainerEl.before(sortButton);
+    void super.onOpen();
+  }
+
+  private openSortMenu(button: HTMLButtonElement): void {
+    const options: { order: ChatSortOrder; title: string; icon: string }[] = [
+      { order: "recent", title: "Most recent activity", icon: "arrow-down-wide-narrow" },
+      { order: "oldest", title: "Oldest activity", icon: "arrow-up-narrow-wide" },
+      { order: "title", title: "Alphabetical by title", icon: "arrow-down-a-z" },
+    ];
+    const menu = new Menu().setUseNativeMenu(false);
+    this.sortMenu = menu;
+    for (const { order, title, icon } of options) {
+      menu.addItem((item) => item.setTitle(title).setIcon(icon).setChecked(order === this.sortOrder).onClick(() => {
+        this.sortOrder = order;
+        this.onSortChange(order);
+        this.inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+      }));
+    }
+    menu.onHide(() => {
+      this.sortMenu = null;
+      this.inputEl.focus();
+    });
+    const anchor = button.getBoundingClientRect();
+    menu.showAtPosition({ x: anchor.right, y: anchor.bottom, left: true }, button.ownerDocument);
+  }
+
+  getSuggestions(query: string): ChatSession[] {
+    const term = query.trim().toLowerCase();
+    const matches = this.sessions.filter((session) => !term
+      || session.name.toLowerCase().includes(term)
+      || session.messages.some((message) => message.content.toLowerCase().includes(term)));
+    return matches.sort((a, b) => {
+      const recency = b.updatedAt.localeCompare(a.updatedAt);
+      if (this.sortOrder === "oldest") return -recency;
+      if (this.sortOrder === "title") return a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || recency;
+      return recency;
+    });
+  }
+
+  renderSuggestion(session: ChatSession, el: HTMLElement): void {
+    el.createDiv({ cls: "suggestion-title", text: session.name });
+    if (session.id === this.activeSessionId) {
+      el.createDiv({ cls: "suggestion-note", text: "Current chat" });
+    }
+  }
+
+  onClose(): void {
+    this.sortMenu?.hide();
+    super.onClose();
+    this.onDismiss();
+  }
+
+  onChooseSuggestion(session: ChatSession): void {
+    this.onChoose(session);
   }
 }
 

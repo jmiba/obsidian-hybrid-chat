@@ -10,6 +10,7 @@ vi.mock("obsidian", () => ({
   PluginSettingTab: class {},
   SecretComponent: class {},
   setIcon: vi.fn(),
+  SuggestModal: class {},
   TFile: class {},
 }));
 
